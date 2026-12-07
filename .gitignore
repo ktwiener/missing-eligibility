@@ -1,0 +1,20 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+dashboard.html
+dashboard_files/
+
+# macOS
+.DS_Store
+
+# Quarto build output (for the future website)
+/.quarto/
+/_site/
+
+# Research files kept out of the repo
+app.R
+abstract_sims.R
+abstract_output/
+naaccord_vl_missing.R
+*.docx

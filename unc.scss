@@ -1,0 +1,30 @@
+/*-- scss:defaults --*/
+@import url("https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&family=Oswald:wght@500&display=swap");
+
+// UNC brand colors
+$carolina: #4B9CD3;
+$navy:     #13294B;
+$fountain: #B7D7ED;
+$cloud:    #EDF5FB;
+$basin:    #5B6670;
+
+$primary:   $carolina;
+$secondary: $basin;
+$body-color: $navy;
+$link-color: $navy;
+$navbar-bg: $navy;
+$navbar-fg: #FFFFFF;
+$font-family-sans-serif: "Open Sans", Arial, sans-serif;
+$headings-font-family: "Oswald", "Arial Narrow", sans-serif;
+
+/*-- scss:rules --*/
+.sidebar { background-color: $cloud; }
+.btn-primary { color: #FFFFFF; }
+.sidebar-subhead {
+  color: $navy; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+  border-bottom: 1px solid $fountain; padding-bottom: 0.25rem; margin: 1rem 0 0.75rem;
+}
+.sidebar-subhead:first-child { margin-top: 0; }
+.card-header { color: $navy; font-weight: 600; }
+.nav-tabs .nav-link.active { color: $navy; font-weight: 600; }
+.accordion-button:not(.collapsed) { background-color: $fountain; color: $navy; }

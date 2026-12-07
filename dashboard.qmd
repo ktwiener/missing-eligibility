@@ -1,0 +1,286 @@
+---
+title: "Missing eligibility: baseline viral load in a treatment-naive cohort"
+format:
+  dashboard:
+    theme: [default, unc.scss]
+    scrolling: true
+server: shiny
+---
+
+```{r}
+#| context: setup
+# Approaches to missing baseline viral load when defining a treatment-naive
+# cohort. Simulation code lives in sim.R.
+library(shiny)
+library(bslib)
+library(ggplot2)
+source("sim.R")
+
+pct <- function(id, label, value, min = 0, max = 100, step = 1)
+  sliderInput(id, label, min = min, max = max, value = value, step = step, post = "%")
+
+# Odds-ratio slider: the value is log10(OR), from -1 to 1 (OR 0.1 to 10), so
+# it is symmetric about OR = 1. or_labels relabels it in OR units.
+or_slider <- function(id, label, value)
+  div(class = "or-slider",
+      sliderInput(id, label, min = -1, max = 1, value = round(log10(value), 1), step = 0.1))
+or_labels <- tags$script(HTML("
+  $(document).on('shiny:connected', function() {
+    $('.or-slider .js-range-slider').each(function() {
+      var s = $(this).data('ionRangeSlider');
+      if (s) s.update({prettify_enabled: true,
+                       prettify: function(v) { return String(+Math.pow(10, v).toPrecision(2)); }});
+    });
+  });
+"))
+
+```
+
+# {.sidebar width="340px"}
+
+```{r}
+tagList(
+or_labels,
+actionButton("run", "Run simulation", class = "btn-primary w-100 mb-3"),
+accordion(
+  open = "Key settings",
+  accordion_panel("Key settings",
+    pct("p_miss0", "Missing baseline VL (all scenarios)", 20, min = 1, max = 80),
+    pct("p_supp", "Truly suppressed at baseline (not truly naive)", 30, min = 1, max = 90),
+    or_slider("or_supp", "MNAR: odds ratio of missing baseline VL, suppressed vs not suppressed (moderate VL)", 3.2)
+  ),
+  accordion_panel("Simulation",
+    numericInput("n", "Cohort size (N)", 3000, min = 200, max = 100000, step = 500),
+    numericInput("reps", "Simulated cohorts per scenario", 5000, min = 10, max = 10000, step = 100),
+    numericInput("m", "Imputations (M)", 20, min = 2, max = 100),
+    numericInput("seed", "Seed", 24601)
+  ),
+  accordion_panel("Advanced",
+    p(class = "text-muted small", "Assumptions held fixed for the abstract."),
+    h6(class = "sidebar-subhead", "Missingness"),
+    or_slider("or_age", "MAR: odds ratio of missing baseline VL, 40+ vs <40", 2.5),
+    or_slider("or_age_mnar", "MNAR: odds ratio of missing baseline VL, 40+ vs <40, given baseline VL", 2.5),
+    h6(class = "sidebar-subhead", "Population"),
+    pct("p_young", "Aged <40", 50, min = 1, max = 99),
+    or_slider("or_supp_age", "Odds ratio of suppressed at baseline, 40+ vs <40", 2.5),
+    h6(class = "sidebar-subhead", "Outcome"),
+    pct("p_y_naive", "Suppressed at 6 months among the truly naive (the truth)", 70),
+    or_slider("or_y_age", "Odds ratio of suppressed at 6 months, 40+ vs <40 (truly naive)", 2.5),
+    pct("p_y_supp", "Suppressed at 6 months | suppressed at baseline", 95),
+    h6(class = "sidebar-subhead", "Baseline VL levels"),
+    checkboxInput("three_level", "Three-level baseline VL: suppressed, moderate, high", FALSE),
+    conditionalPanel("input.three_level",
+      pct("p_high", "High VL among those not suppressed at baseline", 50, min = 1, max = 99),
+      or_slider("or_high_age", "Odds ratio of high vs moderate VL, 40+ vs <40", 1),
+      or_slider("or_y_high", "Odds ratio of suppressed at 6 months, high vs moderate baseline VL", 0.4),
+      or_slider("or_high", "MNAR: odds ratio of missing baseline VL, high vs moderate VL", 1)
+    )
+  )
+))
+```
+
+# Results
+
+## Row
+
+```{r}
+accordion(
+  open = TRUE,
+  accordion_panel("Implied by these settings",
+    uiOutput("truth"),
+    tableOutput("scenarios"),
+    p(class = "text-muted small",
+      "Missing baseline VL is set to the same overall proportion in every scenario.",
+      "MCAR: constant. MAR: depends on age. MNAR: depends on age and true baseline VL.")
+  )
+)
+```
+
+## Row {.tabset}
+
+```{r}
+#| title: Estimates
+plotOutput("est_plot", height = "520px")
+```
+
+```{r}
+#| title: Performance
+tagList(
+tableOutput("perf"),
+p(class = "text-muted small",
+  "Bias, MCSE (Monte Carlo SE of bias = ESE / sqrt(cohorts)), ESE (SD of estimates),",
+  "ASE (mean estimated SE), and RMSE in percentage points.",
+  "Coverage of 95% CIs. n = mean analytic cohort size; truly suppressed = mean number",
+  "of people in the analytic cohort who were not truly naive."),
+uiOutput("mcse"))
+```
+
+# Model
+
+```{r}
+#| title: Every quantity in the simulation
+tagList(
+p("Current values. Inputs are set in the sidebar; derived values are solved from the inputs;",
+  "fixed values are built into the code."),
+tableOutput("model_tbl"))
+```
+
+# Approaches
+
+::: {.card title="Approaches"}
+
+Baseline VL is **suppressed** (not truly naive, so ineligible) or **not suppressed** (viremic, so eligible). Under Advanced, a three-level option splits not suppressed into **moderate** and **high** VL. The estimand is suppression at 6 months among everyone truly viremic at baseline.
+
+**0. Full data (no missingness).** Benchmark analysis with no missing data: everyone truly viremic at baseline.
+
+**1. Complete-case.** Keep people with an observed, unsuppressed baseline VL.
+
+**2. Exclude-then-impute.** Drop people observed suppressed at baseline, then impute in those left. Everyone left with an observed baseline VL is viremic, so the imputation model has no suppressed cases and everyone missing a baseline VL is imputed viremic and kept.
+
+**3. Impute-then-exclude.** Impute baseline VL in the full cohort, drop the imputed suppressed within each imputation, and pool with Rubin's rules.
+
+**Imputation model.** Only baseline VL is missing, so it is the only variable imputed. Saturated model: baseline VL category from age x 6-month status (the outcome is always observed). Cell probabilities are drawn from their posterior, Beta(events + 1/2, non-events + 1/2), or Dirichlet(counts + 1/2) with three levels. A category never observed in the data being imputed is never imputed.
+
+:::
+
+```{r}
+#| context: server
+params <- reactive({
+  p <- inputs
+  for (k in c("p_young", "p_supp", "p_high", "p_y_naive",
+              "p_y_supp", "p_miss0"))
+    p[[k]] <- input[[k]] / 100
+  for (k in c("or_age", "or_age_mnar", "or_high", "or_supp", "or_supp_age", "or_high_age", "or_y_high", "or_y_age"))
+    p[[k]] <- 10^input[[k]]
+  p$three_level <- input$three_level
+  derive(p)
+})
+
+output$truth <- renderUI({
+  p <- params()
+  f <- function(x) sprintf("%.0f%%", 100 * x)
+  a <- describe_scenarios(p)
+  tagList(
+    h3(sprintf("Truth: %.1f%%", 100 * true_value(p))),
+    p("suppressed at 6 months among the truly naive."),
+    tags$ul(
+      tags$li(sprintf("Suppressed at baseline (not truly naive): %s of those <40, %s of those 40+",
+                      f(p$p_supp_young), f(p$p_supp_old))),
+      if (p$three_level)
+        tags$li(sprintf("High VL among the truly naive: %s of those <40, %s of those 40+",
+                        f(p$p_high_young), f(p$p_high_old))),
+      if (p$three_level)
+        tags$li(sprintf("Suppressed at 6 months, truly naive: moderate VL %s (<40) and %s (40+); high VL %s and %s",
+                        f(p$p_y_mod_young), f(p$p_y_mod_old), f(p_y6(p, HIGH, 0)), f(p_y6(p, HIGH, 1))))
+      else
+        tags$li(sprintf("Suppressed at 6 months, truly naive: %s of those <40, %s of those 40+",
+                        f(p$p_y_mod_young), f(p$p_y_mod_old))),
+      tags$li(sprintf("Missing baseline VL, <40 vs 40+: %s vs %s under MAR, %s vs %s under MNAR (%s overall in every scenario)",
+                      f(a$miss_young[2]), f(a$miss_old[2]), f(a$miss_young[3]), f(a$miss_old[3]), f(p$p_miss0)))
+    )
+  )
+})
+
+output$model_tbl <- renderTable({
+  p <- params()
+  f <- function(x) sprintf("%.0f%%", 100 * x)
+  a <- sapply(c("MCAR", "MAR", "MNAR"), function(m) miss_intercept(p, m))
+  row <- function(group, what, value, source) data.frame(Group = group, Quantity = what, Value = value, Source = source)
+  vir <- if (p$three_level) "moderate VL" else "not suppressed at baseline"
+  rbind(
+    row("Age", "Aged <40", f(p$p_young), "Input"),
+    row("Baseline VL", "Levels", if (p$three_level) "Suppressed, moderate, high" else "Suppressed, not suppressed", "Input"),
+    row("", "Truly suppressed at baseline, overall", f(p$p_supp), "Input"),
+    row("", "Odds ratio of suppressed at baseline, 40+ vs <40", sprintf("%.2g", p$or_supp_age), "Input"),
+    row("", "Suppressed at baseline | <40", f(p$p_supp_young), "Derived"),
+    row("", "Suppressed at baseline | 40+", f(p$p_supp_old), "Derived"),
+    if (p$three_level) rbind(
+      row("", "High VL | not suppressed at baseline, overall", f(p$p_high), "Input"),
+      row("", "Odds ratio of high vs moderate VL, 40+ vs <40", sprintf("%.2g", p$or_high_age), "Input"),
+      row("", "High VL | not suppressed, <40", f(p$p_high_young), "Derived"),
+      row("", "High VL | not suppressed, 40+", f(p$p_high_old), "Derived")),
+    row("6-month outcome", "Suppressed at 6 months | truly naive (the truth)", f(p$p_y_naive), "Input"),
+    row("", "Odds ratio of suppressed at 6 months, 40+ vs <40 (truly naive)", sprintf("%.2g", p$or_y_age), "Input"),
+    row("", sprintf("Suppressed at 6 months | %s, <40", vir), f(p$p_y_mod_young), "Derived"),
+    row("", sprintf("Suppressed at 6 months | %s, 40+", vir), f(p$p_y_mod_old), "Derived"),
+    if (p$three_level) rbind(
+      row("", "Odds ratio of suppressed at 6 months, high vs moderate VL (same for both ages)", sprintf("%.2g", p$or_y_high), "Input"),
+      row("", "Suppressed at 6 months | high VL, <40", f(p_y6(p, HIGH, 0)), "Derived"),
+      row("", "Suppressed at 6 months | high VL, 40+", f(p_y6(p, HIGH, 1)), "Derived")),
+    row("", "Suppressed at 6 months | suppressed at baseline (same for both ages)", f(p$p_y_supp), "Input; no age effect is fixed"),
+    row("Missing baseline VL", "Missing, overall (same in every scenario)", f(p$p_miss0), "Input"),
+    row("", "MCAR: P(missing)", f(expit(a[["MCAR"]])), "Derived"),
+    row("", "MAR: odds ratio of missing, 40+ vs <40", sprintf("%.2g", p$or_age), "Input"),
+    row("", "MAR: P(missing | <40)", f(expit(a[["MAR"]])), "Derived"),
+    row("", "MNAR: odds ratio of missing, 40+ vs <40, given baseline VL", sprintf("%.2g", p$or_age_mnar), "Input"),
+    row("", sprintf("MNAR: odds ratio of missing, suppressed vs %s", if (p$three_level) "moderate VL" else "not suppressed"),
+        sprintf("%.2g", p$or_supp), "Input"),
+    if (p$three_level) row("", "MNAR: odds ratio of missing, high vs moderate VL", sprintf("%.2g", p$or_high), "Input"),
+    row("", sprintf("MNAR: P(missing | <40, %s)", if (p$three_level) "moderate VL" else "not suppressed"),
+        f(expit(a[["MNAR"]])), "Derived"),
+    row("Imputation", "Model for baseline VL category", "age x 6-month status", "Fixed (saturated)"),
+    row("", "Prior on each cell's probabilities", if (p$three_level) "Dirichlet(1/2, 1/2, 1/2)" else "Beta(1/2, 1/2)", "Fixed"),
+    row("", "Imputations (M)", as.character(input$m), "Input"),
+    row("Inference", "Confidence intervals", "95%, t with Rubin's df", "Fixed")
+  )
+}, striped = TRUE, spacing = "s")
+
+output$scenarios <- renderTable({
+  p <- params()
+  s <- describe_scenarios(p)
+  f <- function(x) sprintf("%.0f%%", 100 * x)
+  vl <- if (p$three_level)
+    data.frame(`Missing | moderate` = f(s$miss_mod), `Missing | high` = f(s$miss_high), check.names = FALSE)
+  else data.frame(`Missing | not suppr.` = f(s$miss_vir), check.names = FALSE)
+  data.frame(Scenario = s$scenario, vl, `Missing | suppr.` = f(s$miss_supp),
+             `Missing | <40` = f(s$miss_young), `Missing | 40+` = f(s$miss_old),
+             `Suppr. among missing` = f(s$supp_among_missing), check.names = FALSE)
+}, striped = TRUE, spacing = "s")
+
+sim <- reactive({
+  p <- params()
+  withProgress(message = "Simulating", value = 0, {
+    sims <- run_sim(p, n = input$n, reps = input$reps, m = input$m, seed = input$seed,
+                    progress = function(f, mech) setProgress(f, detail = paste(mech, "done")))
+  })
+  list(sims = sims, truth = true_value(p), reps = input$reps, n = input$n)
+}) |> bindEvent(input$run)
+
+output$est_plot <- renderPlot({
+  s <- sim()
+  d <- s$sims
+  d$scenario <- factor(d$scenario, c("MCAR", "MAR", "MNAR"))
+  d$approach <- factor(d$approach, rev(names(approach_cols)))
+  ggplot(d, aes(100 * (est - s$truth), approach, colour = approach)) +
+    geom_vline(xintercept = 0, linetype = "dashed", colour = unc[["navy"]]) +
+    geom_boxplot(outlier.size = 0.6, width = 0.6) +
+    facet_wrap(~ scenario, ncol = 1) +
+    scale_colour_manual(values = approach_cols, guide = "none") +
+    labs(x = "Error: estimate minus truth, percentage points (dashed line = no bias)", y = NULL,
+         subtitle = sprintf("%d cohorts of %s per scenario", s$reps, format(s$n, big.mark = ","))) +
+    theme_minimal(base_size = 14) +
+    theme(strip.text = element_text(face = "bold", hjust = 0, colour = unc[["navy"]]),
+          text = element_text(colour = unc[["navy"]]))
+})
+
+output$perf <- renderTable({
+  s <- sim()
+  r <- summarize_sim(s$sims, s$truth)
+  scen <- as.character(r$scenario)
+  scen[duplicated(scen)] <- ""                     # label each scenario once
+  data.frame(Scenario = scen, Approach = r$approach,
+             Bias = sprintf("%+.2f", 100 * r$bias),
+             `MCSE (bias)` = sprintf("%.2f", 100 * r$ESE / sqrt(s$reps)),
+             ESE = sprintf("%.2f", 100 * r$ESE), ASE = sprintf("%.2f", 100 * r$ASE),
+             RMSE = sprintf("%.2f", 100 * r$rmse),
+             Coverage = sprintf("%.1f%%", 100 * r$coverage),
+             n = format(round(r$n), big.mark = ","),
+             `Truly suppressed` = format(round(r$n_supp), big.mark = ","),
+             check.names = FALSE)
+}, striped = TRUE, spacing = "s")
+
+output$mcse <- renderUI({
+  p(class = "text-muted small",
+    sprintf("Monte Carlo SE of coverage at 95%%: %.1f points.", 100 * sqrt(0.95 * 0.05 / sim()$reps)))
+})
+```
